@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>都道府県ペア記憶ゲーム</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  .card {
+    aspect-ratio: 3/4;
+    perspective: 800px;
+    cursor: pointer;
+  }
+  .card-inner {
+    position: relative;
+    width: 100%; height: 100%;
+    transform-style: preserve-3d;
+    transition: transform 0.4s;
+  }
+  .card.flipped .card-inner,
+  .card.matched .card-inner { transform: rotateY(180deg); }
+  .card-face {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    text-align: center;
+    backface-visibility: hidden;
+    border-radius: 12px;
+    font-weight: 600;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    padding: 4px;
+  }
+  .card-front {
+    background: linear-gradient(135deg, #6366f1, #8b5cf6);
+    color: #fff;
+    font-size: 1.8rem;
+  }
+  .card-back {
+    background: #fff;
+    color: #1e293b;
+    transform: rotateY(180deg);
+    border: 2px solid #e2e8f0;
+  }
+  .card.matched .card-back {
+    background: #dcfce7;
+    border-color: #22c55e;
+    animation: pop 0.5s ease;
+  }
+  @keyframes pop {
+    0% { transform: rotateY(180deg) scale(1); }
+    40% { transform: rotateY(180deg) scale(1.15); }
+    100% { transform: rotateY(180deg) scale(1); }
+  }
+  .card:focus { outline: 3px solid #2563eb; outline-offset: 2px; border-radius: 12px; }
+  .card.matched { pointer-events: none; }
+  .label-pref { background: #dbeafe; }
+  .label-cap { background: #fce7f3; }
+</style>
+</head>
+<body class="bg-slate-100 min-h-screen p-4">
+<div class="max-w-5xl mx-auto">
+<header class="text-center mb-4">
+  <h1 class="text-2xl font-bold text-slate-800">都道府県ペア記憶ゲーム</h1>
+  <p class="text-sm text-slate-600">都道府県名と県庁所在地のペアを揃えよう</p>
+</header>
+
+<section class="bg-white rounded-lg shadow p-4 mb-3 flex flex-wrap gap-3 items-center justify-between" aria-label="コントロール">
+  <div class="flex gap-2 items-center">
+    <label class="text-sm text-slate-700">難易度
+      <select id="diff" class="ml-1 border rounded px-2 py-1">
+        <option value="6">かんたん (6 ペア)</option>
+        <option value="8" selected>ふつう (8 ペア)</option>
+        <option value="12">むずかしい (12 ペア)</option>
+      </select>
+    </label>
+    <button id="newGame" class="px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 font-semibold">新しいゲーム</button>
+  </div>
+  <div class="flex gap-4 text-sm">
+    <div><span class="text-slate-500">手数</span><div class="text-2xl font-mono font-bold text-blue-600" id="moves" aria-live="polite">0</div></div>
+    <div><span class="text-slate-500">経過秒</span><div class="text-2xl font-mono font-bold text-emerald-600" id="time" aria-live="polite">0</div></div>
+    <div><span class="text-slate-500">一致</span><div class="text-2xl font-mono font-bold text-purple-600" id="matched" aria-live="polite">0</div></div>
+  </div>
+</section>
+
+<section id="boardArea" class="bg-white rounded-lg shadow p-4 mb-3">
+  <div id="board" class="grid gap-2" role="grid" aria-label="カード盤面"></div>
+</section>
+
+<section class="bg-white rounded-lg shadow p-4">
+  <h2 class="font-semibold text-slate-700 mb-2">ハイスコア（少手数・上位10件）</h2>
+  <ol id="hsList" class="text-sm text-slate-600 list-decimal pl-6 space-y-1"></ol>
+  <button id="clearHs" class="mt-2 text-xs text-rose-600 hover:underline">履歴を消去</button>
+</section>
+
+<div id="dialog" class="fixed inset-0 hidden items-center justify-center" style="background:rgba(0,0,0,0.5);" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-lg p-6 max-w-sm w-full mx-4 shadow-xl">
+    <h3 class="text-xl font-bold text-emerald-600 mb-2">クリア！</h3>
+    <p id="dialogMsg" class="text-slate-700 mb-4"></p>
+    <button id="dialogReplay" class="w-full px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 font-semibold">もう一度プレイ</button>
+  </div>
+</div>
+
+<footer class="text-xs text-slate-500 text-center mt-4">localStorage に保存 / クリックでカードめくり / キーボード Tab+Enter 対応</footer>
+</div>
+
+<script>
+(() => {
+  const HS_KEY = 'memory-pairs-prefectures-hs';
+  // 47都道府県と県庁所在地（一般名・出典: 一般地理知識）
+  const PAIRS = [
+    ['北海道','札幌市'],['青森県','青森市'],['岩手県','盛岡市'],['宮城県','仙台市'],
+    ['秋田県','秋田市'],['山形県','山形市'],['福島県','福島市'],['茨城県','水戸市'],
+    ['栃木県','宇都宮市'],['群馬県','前橋市'],['埼玉県','さいたま市'],['千葉県','千葉市'],
+    ['東京都','新宿区'],['神奈川県','横浜市'],['新潟県','新潟市'],['富山県','富山市'],
+    ['石川県','金沢市'],['福井県','福井市'],['山梨県','甲府市'],['長野県','長野市'],
+    ['岐阜県','岐阜市'],['静岡県','静岡市'],['愛知県','名古屋市'],['三重県','津市'],
+    ['滋賀県','大津市'],['京都府','京都市'],['大阪府','大阪市'],['兵庫県','神戸市'],
+    ['奈良県','奈良市'],['和歌山県','和歌山市'],['鳥取県','鳥取市'],['島根県','松江市'],
+    ['岡山県','岡山市'],['広島県','広島市'],['山口県','山口市'],['徳島県','徳島市'],
+    ['香川県','高松市'],['愛媛県','松山市'],['高知県','高知市'],['福岡県','福岡市'],
+    ['佐賀県','佐賀市'],['長崎県','長崎市'],['熊本県','熊本市'],['大分県','大分市'],
+    ['宮崎県','宮崎市'],['鹿児島県','鹿児島市'],['沖縄県','那覇市']
+  ];
+
+  const $board = document.getElementById('board');
+  const $moves = document.getElementById('moves');
+  const $time = document.getElementById('time');
+  const $matched = document.getElementById('matched');
+  const $diff = document.getElementById('diff');
+  const $newGame = document.getElementById('newGame');
+  const $dialog = document.getElementById('dialog');
+  const $dialogMsg = document.getElementById('dialogMsg');
+  const $dialogReplay = document.getElementById('dialogReplay');
+  const $hsList = document.getElementById('hsList');
+
+  let cards = [];
+  let flipped = [];
+  let moves = 0;
+  let matched = 0;
+  let pairsCount = 8;
+  let timerStart = 0;
+  let timerInterval = null;
+  let locked = false;
+
+  function shuffle(a) {
+    const arr = a.slice();
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+
+  function newGame() {
+    pairsCount = +$diff.value;
+    const selected = shuffle(PAIRS).slice(0, pairsCount);
+    const list = [];
+    selected.forEach((p, i) => {
+      list.push({ id: `${i}-p`, group: i, text: p[0], type: 'pref' });
+      list.push({ id: `${i}-c`, group: i, text: p[1], type: 'cap' });
+    });
+    cards = shuffle(list);
+    flipped = [];
+    moves = 0; matched = 0;
+    locked = false;
+    if (timerInterval) clearInterval(timerInterval);
+    timerStart = Date.now();
+    timerInterval = setInterval(() => {
+      $time.textContent = Math.floor((Date.now() - timerStart) / 1000);
+    }, 250);
+    $moves.textContent = 0;
+    $matched.textContent = 0;
+    $time.textContent = 0;
+    render();
+  }
+
+  function render() {
+    let cols;
+    if (pairsCount === 6) cols = 4;
+    else if (pairsCount === 8) cols = 4;
+    else cols = 6;
+    $board.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+    $board.innerHTML = cards.map((c, idx) => {
+      const isFlip = flipped.includes(idx);
+      const isMatched = c.matched;
+      const cls = `card ${isFlip ? 'flipped' : ''} ${isMatched ? 'matched' : ''}`;
+      const labelCls = c.type === 'pref' ? 'label-pref' : 'label-cap';
+      const aria = `カード${idx+1} ${isFlip || isMatched ? c.text : '裏面'}`;
+      return `
+        <div class="${cls}" data-idx="${idx}" tabindex="0" role="gridcell" aria-label="${aria}">
+          <div class="card-inner">
+            <div class="card-face card-front">?</div>
+            <div class="card-face card-back ${labelCls} text-sm sm:text-base">${c.text}</div>
+          </div>
+        </div>`;
+    }).join('');
+  }
+
+  function flip(idx) {
+    if (locked) return;
+    const card = cards[idx];
+    if (!card || card.matched || flipped.includes(idx)) return;
+    flipped.push(idx);
+    render();
+    if (flipped.length === 2) {
+      moves++;
+      $moves.textContent = moves;
+      const [a, b] = flipped;
+      if (cards[a].group === cards[b].group) {
+        cards[a].matched = true;
+        cards[b].matched = true;
+        matched++;
+        $matched.textContent = matched;
+        flipped = [];
+        render();
+        if (matched === pairsCount) endGame();
+      } else {
+        locked = true;
+        setTimeout(() => {
+          flipped = [];
+          locked = false;
+          render();
+        }, 1000);
+      }
+    }
+  }
+
+  function endGame() {
+    if (timerInterval) clearInterval(timerInterval);
+    const elapsed = Math.floor((Date.now() - timerStart) / 1000);
+    saveScore(pairsCount, moves, elapsed);
+    $dialogMsg.textContent = `${pairsCount}ペア・${moves}手・${elapsed}秒 でクリア！`;
+    $dialog.classList.remove('hidden');
+    $dialog.classList.add('flex');
+  }
+
+  function saveScore(pairs, mv, t) {
+    const list = JSON.parse(localStorage.getItem(HS_KEY) || '[]');
+    list.push({ pairs, moves: mv, time: t, date: new Date().toISOString().slice(0, 16).replace('T', ' ') });
+    list.sort((a, b) => a.moves - b.moves || a.time - b.time);
+    localStorage.setItem(HS_KEY, JSON.stringify(list.slice(0, 10)));
+    renderHs();
+  }
+
+  function renderHs() {
+    const list = JSON.parse(localStorage.getItem(HS_KEY) || '[]');
+    if (list.length === 0) {
+      $hsList.innerHTML = '<li class="list-none text-slate-400">記録なし</li>';
+    } else {
+      $hsList.innerHTML = list.map(e =>
+        `<li>${e.pairs}ペア / ${e.moves}手 / ${e.time}秒 <span class="text-slate-400 text-xs">(${e.date})</span></li>`
+      ).join('');
+    }
+  }
+
+  $board.addEventListener('click', e => {
+    const t = e.target.closest('.card');
+    if (!t) return;
+    flip(+t.dataset.idx);
+  });
+  $board.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      const t = e.target.closest('.card');
+      if (!t) return;
+      e.preventDefault();
+      flip(+t.dataset.idx);
+    }
+  });
+  $newGame.addEventListener('click', newGame);
+  $dialogReplay.addEventListener('click', () => {
+    $dialog.classList.add('hidden');
+    $dialog.classList.remove('flex');
+    newGame();
+  });
+  document.getElementById('clearHs').addEventListener('click', () => {
+    if (confirm('ハイスコアを消去しますか？')) {
+      localStorage.removeItem(HS_KEY);
+      renderHs();
+    }
+  });
+
+  newGame();
+  renderHs();
+})();
+</script>
+</body>
+</html>
